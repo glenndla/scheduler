@@ -1,0 +1,110 @@
+function autoAssignShifts() {
+  var sourceSheetName = "Sheet1";
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  var year = new Date().getFullYear().toString().slice(-2);
+  var targetSheetName = "FY" + year;
+
+  var sourceSheet = ss.getSheetByName(sourceSheetName);
+  if (!sourceSheet) throw new Error("Source sheet '" + sourceSheetName + "' not found.");
+
+  var targetSheet = ss.getSheetByName(targetSheetName);
+  if (!targetSheet) targetSheet = ss.insertSheet(targetSheetName);
+
+  var lastRowSource = sourceSheet.getLastRow();
+  var lastRowTarget = targetSheet.getLastRow();
+
+  // Copy A–D
+  var range = sourceSheet.getRange(1, 1, lastRowSource, 4);
+  var valuesToCopy = range.getValues();
+  var colorsToCopy = range.getBackgrounds();
+
+  var targetRange = targetSheet.getRange(lastRowTarget + 1, 1, lastRowSource, 4);
+  targetRange.setValues(valuesToCopy);
+  targetRange.setBackgrounds(colorsToCopy);
+
+  // Months (Sep → Aug)
+  var months = ["September","October","November","December","January","February",
+                "March","April","May","June","July","August"];
+  targetSheet.getRange(lastRowTarget + 1, 5, 1, months.length).setValues([months]);
+
+  // Pattern
+  var pattern = [
+    ["A", "A*", "WE A"],
+    ["B", "B*", "WE B"],
+    ["B**", "WE C"],
+    ["B", "B*", "WE B"],
+    ["A", "A*", "WE A"]
+  ];
+
+  var totalCycles = months.length / 2; // 6
+  var phase1Cycles = [0, 1, 2]; // Sep–Feb
+  var phase2Cycles = [3, 4, 5]; // Mar–Aug
+
+  // Assign shifts row by row
+  for (var row = 2; row <= lastRowSource; row++) {
+    var role = valuesToCopy[row - 1][3];
+    var randomInputs = [];
+    var backgroundColors = [];
+
+    var lastCycleWasWeekend = false;
+    var weekendCyclesPhase1 = 0;
+    var weekendCyclesPhase2 = 0;
+
+    for (var i = 0; i < months.length; i++) {
+      var chosenShift;
+
+      if (i % 2 === 0) { // new cycle
+        var cycleIndex = i / 2;
+        var group = pattern[cycleIndex % pattern.length];
+
+        if (role && role.toLowerCase() === "lead") {
+          // Leads: no weekends
+          group = group.filter(s => !s.startsWith("WE"));
+        } else if (role && role.toLowerCase() === "case handlers") {
+          // Block consecutive weekend cycles
+          if (lastCycleWasWeekend) {
+            group = group.filter(s => !s.startsWith("WE"));
+          }
+
+          // Phase 1 rule: only 1 weekend cycle allowed
+          if (phase1Cycles.includes(cycleIndex) && weekendCyclesPhase1 >= 1) {
+            group = group.filter(s => !s.startsWith("WE"));
+          }
+
+          // Phase 2 rule: only 1 weekend cycle allowed
+          if (phase2Cycles.includes(cycleIndex) && weekendCyclesPhase2 >= 1) {
+            group = group.filter(s => !s.startsWith("WE"));
+          }
+
+          // Guarantee rule: if it's the last cycle of the phase and no weekend assigned yet → force weekend
+          if (phase1Cycles.includes(cycleIndex) && cycleIndex === 2 && weekendCyclesPhase1 === 0) {
+            group = group.filter(s => s.startsWith("WE"));
+          }
+          if (phase2Cycles.includes(cycleIndex) && cycleIndex === 5 && weekendCyclesPhase2 === 0) {
+            group = group.filter(s => s.startsWith("WE"));
+          }
+        }
+
+        // Randomly select
+        chosenShift = group[Math.floor(Math.random() * group.length)];
+
+        // Track weekend usage
+        lastCycleWasWeekend = chosenShift.startsWith("WE");
+        if (lastCycleWasWeekend && role && role.toLowerCase() === "case handlers") {
+          if (phase1Cycles.includes(cycleIndex)) weekendCyclesPhase1++;
+          if (phase2Cycles.includes(cycleIndex)) weekendCyclesPhase2++;
+        }
+      } else {
+        chosenShift = randomInputs[i - 1]; // repeat
+      }
+
+      randomInputs.push(chosenShift);
+      backgroundColors.push(chosenShift.startsWith("WE") ? "#FFF2CC" : null);
+    }
+
+    var inputsRange = targetSheet.getRange(lastRowTarget + row, 5, 1, months.length);
+    inputsRange.setValues([randomInputs]);
+    inputsRange.setBackgrounds([backgroundColors]);
+  }
+}
